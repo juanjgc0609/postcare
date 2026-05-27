@@ -4,6 +4,8 @@ import Dashboard from "./pages/Dashboard";
 import Login from "./pages/Login";
 import PatientChat from "./pages/PatientChat";
 import PatientDetail from "./pages/PatientDetail";
+import RegisterPatient from "./pages/RegisterPatient";
+import Triage from "./pages/Triage";
 
 function RequireRole({ role, children }) {
   const current = sessionStorage.getItem("role");
@@ -35,6 +37,8 @@ export default function App() {
         >
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/dashboard/patient/:id" element={<PatientDetail />} />
+          <Route path="/dashboard/triage" element={<Triage />} />
+          <Route path="/admin/patients/new" element={<RegisterPatient />} />
         </Route>
       </Routes>
     </BrowserRouter>

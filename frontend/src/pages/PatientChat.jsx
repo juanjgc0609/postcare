@@ -10,7 +10,19 @@ const PHASES = {
   ONBOARDED: "onboarded",
   QUESTIONNAIRE: "questionnaire",
   COMPLETED: "completed",
+  EMERGENCY: "emergency",
   ERROR: "error",
+  PHOTO_UPLOAD: "photo_upload",
+  TIPS_MENU: "tips_menu",
+};
+
+// HU-06: categorías de consejos de cuidado
+const CARE_TIPS = {
+  "🥗 Alimentación": "Consume alimentos nutritivos, ricos en proteínas y vitaminas para favorecer la cicatrización. Mantente bien hidratado/a (al menos 8 vasos de agua al día). Evita el alcohol y el tabaco durante toda la recuperación.",
+  "🚶 Actividad física": "Evita esfuerzos físicos importantes durante las primeras semanas. Puedes comenzar a caminar suavemente a partir del día 3, si tu médico lo aprueba. No levantes objetos pesados hasta que te indiquen que puedes hacerlo.",
+  "🩹 Cuidado de la herida": "Mantén la herida limpia y seca. Cambia el apósito o vendaje según las indicaciones de tu médico. No rasques ni toques la herida innecesariamente. Evita mojarla directamente en la ducha hasta que cicatrice.",
+  "💊 Medicamentos": "Toma los medicamentos exactamente como se te indicaron y en los horarios programados. No suspendas ningún tratamiento sin consultarlo con tu médico. Si tienes dudas sobre algún medicamento, llama a la clínica.",
+  "🚨 Señales de alarma": "Consulta de inmediato si presentas: fiebre mayor de 38°C, enrojecimiento o pus en la herida, dolor intenso o en aumento, sangrado excesivo, o dificultad para respirar. En caso de emergencia, usa el botón S.O.S.",
 };
 
 export default function PatientChat() {
@@ -32,8 +44,26 @@ export default function PatientChat() {
   const [loading, setLoading] = useState(false);
   const [lastMsgId, setLastMsgId] = useState(0);
   const [questionnaireStartedAt, setQuestionnaireStartedAt] = useState(null);
+  const [aiHistory, setAiHistory] = useState([]);
+  const [activeSOSAlertId, setActiveSOSAlertId] = useState(null);
+  const [previousPhase, setPreviousPhase] = useState(null);
   const messagesEndRef = useRef(null);
   const seenReminderIds = useRef(new Set());
+  const photoInputRef = useRef(null);
+  const [pendingUploadRecordId, setPendingUploadRecordId] = useState(null);
+  const [tipsCategory, setTipsCategory] = useState(null);
+  const [upcomingAppt, setUpcomingAppt] = useState(null);
+  const apptCheckedRef = useRef(false);
+
+  useEffect(() => {
+    if (!patient || apptCheckedRef.current) return;
+    apptCheckedRef.current = true;
+    api.getUpcomingAppointment(patient.id).then((res) => {
+      if (res.within_24h && res.appointment) {
+        setUpcomingAppt({ ...res.appointment, reschedule_contact: res.reschedule_contact });
+      }
+    }).catch(() => {});
+  }, [patient]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -83,7 +113,7 @@ export default function PatientChat() {
           if (!last.postponed) {
             btns.push({ label: "Posponer 1 hora", value: `med_postpone_${last.id}` });
           }
-          if (phase !== PHASES.QUESTIONNAIRE) {
+          if (phase !== PHASES.QUESTIONNAIRE && phase !== PHASES.EMERGENCY) {
             setButtons(btns);
           }
         }
@@ -140,11 +170,16 @@ export default function PatientChat() {
           { label: "No, hay un error", value: "no" },
         ]);
         setPhase(PHASES.CONFIRM_IDENTITY);
-      } catch {
-        addMessage(
-          "bot",
-          "No encuentro este documento. Comunícate con tu clínica."
-        );
+      } catch (err) {
+        if (err.status === 423) {
+          addMessage("bot", err.message);
+          setPhase(PHASES.ERROR);
+        } else {
+          addMessage(
+            "bot",
+            "No encuentro este documento. Comunícate con tu clínica."
+          );
+        }
       } finally {
         setLoading(false);
       }
@@ -163,18 +198,53 @@ export default function PatientChat() {
       return;
     }
 
+    // HU-06: activar menú de tips con la palabra "Menú"
+    if (
+      patient &&
+      (phase === PHASES.ONBOARDED || phase === PHASES.COMPLETED) &&
+      userInput.toLowerCase().trim() === "menú"
+    ) {
+      addMessage("user", userInput);
+      addMessage("bot", "Aquí tienes las categorías de consejos de cuidado. ¿Sobre qué quieres leer?");
+      setButtons(Object.keys(CARE_TIPS).map((k) => ({ label: k, value: `__tip_${k}` })));
+      setPhase(PHASES.TIPS_MENU);
+      return;
+    }
+
     if (patient && (phase === PHASES.ONBOARDED || phase === PHASES.COMPLETED)) {
       addMessage("user", userInput);
+      setLoading(true);
       try {
-        await api.sendMessage(patient.id, "patient", userInput);
-      } catch {
-        addMessage("bot", "No se pudo enviar tu mensaje. Intenta de nuevo.");
+        const newHistory = [...aiHistory, { role: "user", content: userInput }];
+        const data = await api.chatWithAI(patient.id, userInput, aiHistory);
+        addMessage("bot", data.reply);
+        setAiHistory([...newHistory, { role: "assistant", content: data.reply }]);
+        if (data.suggest_sos) {
+          setButtons([{ label: "🚨 Abrir S.O.S.", value: "__sos__" }]);
+        }
+        api.sendMessage(patient.id, "patient", userInput).catch(() => {});
+      } catch (err) {
+        addMessage("bot", err.error || "No pude procesar tu mensaje. Intenta de nuevo.");
+      } finally {
+        setLoading(false);
       }
       return;
     }
   }
 
   async function handleButtonSelect(option) {
+    if (option.value === "__sos__") {
+      setButtons(null);
+      setShowSOSConfirm(true);
+      return;
+    }
+
+    if (option.value === "__cancel_sos__") {
+      addMessage("user", option.label);
+      handleCancelFalseAlarm();
+      return;
+    }
+
     setButtons(null);
     addMessage("user", option.label);
     setLoading(true);
@@ -246,11 +316,83 @@ export default function PatientChat() {
         addMessage("bot", data.message);
         return;
       }
+
+      // HU-06: mostrar contenido de consejo seleccionado
+      if (option.value?.startsWith("__tip_")) {
+        const category = option.value.replace("__tip_", "");
+        setTipsCategory(category);
+        addMessage("bot", `*${category}*\n\n${CARE_TIPS[category]}`);
+        setButtons([{ label: "↩ Volver al menú", value: "__back_menu__" }]);
+        return;
+      }
+
+      if (option.value === "__back_menu__") {
+        addMessage("bot", "¿Sobre qué más quieres leer?");
+        setButtons(Object.keys(CARE_TIPS).map((k) => ({ label: k, value: `__tip_${k}` })));
+        setPhase(PHASES.TIPS_MENU);
+        return;
+      }
+
+      if (option.value === "__exit_menu__") {
+        setPhase(PHASES.COMPLETED);
+        addMessage("bot", "¡Claro! Si necesitas más información, escribe \"Menú\" en cualquier momento.");
+        return;
+      }
+
+      // HU-07: confirmar cita
+      if (option.value?.startsWith("__confirm_appt_")) {
+        const apptId = parseInt(option.value.replace("__confirm_appt_", ""));
+        const data = await api.confirmAppointment(apptId);
+        addMessage("bot", data.message);
+        setUpcomingAppt(null);
+        return;
+      }
+
+      if (option.value === "__reschedule_appt__") {
+        addMessage("bot", `Para reagendar tu cita, comunícate con admisiones:\n📞 ${upcomingAppt?.reschedule_contact || "llama a tu clínica"}`);
+        setUpcomingAppt(null);
+        return;
+      }
+
+      // HU-05: usuario confirma enviar foto
+      if (option.value === "__send_photo__") {
+        photoInputRef.current?.click();
+        return;
+      }
     } catch (err) {
       addMessage("bot", err.error || "Ha ocurrido un error. Intenta de nuevo.");
       if (currentQuestion) {
         setButtons(currentQuestion.options);
       }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handlePhotoSelect(e) {
+    const file = e.target.files?.[0];
+    if (!file || !patient) return;
+    e.target.value = "";
+
+    const allowed = ["image/jpeg", "image/jpg", "image/png"];
+    if (!allowed.includes(file.type)) {
+      addMessage("bot", "Solo se aceptan imágenes en formato JPG o PNG. Por favor intenta de nuevo.");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      addMessage("bot", "La imagen supera el límite de 10 MB. Por favor usa una imagen más pequeña.");
+      return;
+    }
+
+    addMessage("user", `📷 ${file.name}`);
+    setLoading(true);
+    try {
+      const data = await api.uploadWoundPhoto(patient.id, file, pendingUploadRecordId);
+      addMessage("bot", "✅ Foto recibida correctamente. El equipo médico la revisará pronto.");
+      setPendingUploadRecordId(null);
+      setPhase(PHASES.COMPLETED);
+    } catch (err) {
+      addMessage("bot", err.error || "No fue posible subir la foto. Intenta de nuevo.");
     } finally {
       setLoading(false);
     }
@@ -262,9 +404,36 @@ export default function PatientChat() {
     setLoading(true);
     try {
       const data = await api.triggerSOS(patient.id);
+      // HU 1: interrumpir flujo activo (cuestionario, recordatorios, AI chat).
+      setPreviousPhase(phase);
+      setPhase(PHASES.EMERGENCY);
+      setCurrentQuestion(null);
+      setQuestionnaireStartedAt(null);
+      setActiveSOSAlertId(data.alert_id);
       addMessage("bot", data.message);
+      setButtons([
+        { label: "Cancelar falsa alarma", value: "__cancel_sos__" },
+      ]);
     } catch {
       addMessage("bot", "Error al enviar la alerta. Llama al 123 de inmediato.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleCancelFalseAlarm() {
+    if (!activeSOSAlertId) return;
+    setButtons(null);
+    setLoading(true);
+    try {
+      const data = await api.cancelSOS(activeSOSAlertId, "Falsa alarma reportada por el paciente.");
+      addMessage("bot", data.message);
+      setActiveSOSAlertId(null);
+      setPhase(previousPhase === PHASES.QUESTIONNAIRE ? PHASES.ONBOARDED : (previousPhase || PHASES.ONBOARDED));
+      setPreviousPhase(null);
+    } catch (err) {
+      addMessage("bot", err.error || "No fue posible cancelar la alerta.");
+      setButtons([{ label: "Cancelar falsa alarma", value: "__cancel_sos__" }]);
     } finally {
       setLoading(false);
     }
@@ -280,6 +449,8 @@ export default function PatientChat() {
     phase === PHASES.ONBOARDED ||
     phase === PHASES.COMPLETED ||
     (phase === PHASES.QUESTIONNAIRE && !buttons);
+
+  const sosDisabled = phase === PHASES.EMERGENCY || loading;
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-sky-50 to-white flex flex-col">
@@ -368,10 +539,87 @@ export default function PatientChat() {
         </div>
       )}
 
-      {patient && (
+      {/* HU-05: hidden file input for photo upload */}
+      <input
+        ref={photoInputRef}
+        type="file"
+        accept="image/jpeg,image/png"
+        className="hidden"
+        onChange={handlePhotoSelect}
+      />
+
+      {/* HU-05: photo attachment button (visible when onboarded) */}
+      {patient && (phase === PHASES.ONBOARDED || phase === PHASES.COMPLETED) && (
+        <button
+          onClick={() => {
+            addMessage("bot", "Por favor adjunta una foto de la herida (JPG o PNG, máx 10 MB).");
+            setButtons([{ label: "📷 Adjuntar foto", value: "__send_photo__" }]);
+          }}
+          title="Enviar foto de herida"
+          className="fixed bottom-28 right-6 w-12 h-12 bg-white border border-gray-200 text-gray-600 rounded-full shadow hover:shadow-md hover:text-primary transition-all flex items-center justify-center z-40"
+        >
+          <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+            <path strokeLinecap="round" strokeLinejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+        </button>
+      )}
+
+      {/* HU-07: appointment reminder banner */}
+      {upcomingAppt && (
+        <div className="fixed bottom-28 left-4 right-20 mx-auto max-w-lg bg-white border border-sky-200 rounded-xl shadow-lg p-4 z-40">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 bg-sky-100 rounded-full flex items-center justify-center flex-shrink-0">
+              <svg className="w-5 h-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+              </svg>
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold text-gray-900">Recordatorio de cita</p>
+              <p className="text-xs text-gray-600 mt-0.5">
+                {new Date(upcomingAppt.appointment_at).toLocaleString("es-CO", {
+                  weekday: "long", day: "numeric", month: "long",
+                  hour: "2-digit", minute: "2-digit",
+                })} · {upcomingAppt.location}
+              </p>
+              <div className="flex gap-2 mt-2">
+                <button
+                  onClick={async () => {
+                    setButtons(null);
+                    try {
+                      const data = await api.confirmAppointment(upcomingAppt.id);
+                      addMessage("bot", data.message);
+                      setUpcomingAppt(null);
+                    } catch { addMessage("bot", "No fue posible confirmar. Intenta de nuevo."); }
+                  }}
+                  className="px-3 py-1 bg-primary text-white text-xs rounded-lg font-medium hover:bg-primary-dark transition-colors"
+                >
+                  Confirmar asistencia
+                </button>
+                <button
+                  onClick={() => {
+                    addMessage("bot", `Para reagendar tu cita, comunícate con admisiones:\n📞 ${upcomingAppt.reschedule_contact || "llama a tu clínica"}`);
+                    setUpcomingAppt(null);
+                  }}
+                  className="px-3 py-1 border border-gray-300 text-gray-600 text-xs rounded-lg font-medium hover:bg-gray-50 transition-colors"
+                >
+                  Reagendar
+                </button>
+              </div>
+            </div>
+            <button onClick={() => setUpcomingAppt(null)} className="text-gray-400 hover:text-gray-600 flex-shrink-0">
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {patient && phase !== PHASES.ERROR && (
         <button
           onClick={() => setShowSOSConfirm(true)}
-          disabled={loading}
+          disabled={sosDisabled}
           className="fixed bottom-6 right-6 w-16 h-16 bg-danger text-white rounded-full shadow-lg shadow-red-300 hover:bg-danger-dark transition-all hover:scale-110 disabled:opacity-50 flex items-center justify-center z-50"
         >
           <div className="text-center leading-tight">

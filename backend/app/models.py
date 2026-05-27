@@ -14,10 +14,20 @@ class Patient(db.Model):
     surgery_date = db.Column(db.Date, nullable=False)
     onboarded = db.Column(db.Boolean, default=False)
     status = db.Column(db.String(20), default="pending")
+    daily_questionnaire_time = db.Column(db.String(5), default="09:00")
     created_at = db.Column(db.DateTime, default=lambda: datetime.now())
 
     symptom_records = db.relationship("SymptomRecord", backref="patient", lazy=True)
     alerts = db.relationship("Alert", backref="patient", lazy=True)
+
+    @property
+    def board_status(self):
+        active = [a for a in self.alerts if a.status == "active"]
+        if any(a.severity == "critical" for a in active):
+            return "rojo"
+        if active:
+            return "amarillo"
+        return "verde"
 
     def to_dict(self):
         return {
@@ -29,6 +39,8 @@ class Patient(db.Model):
             "surgery_date": self.surgery_date.isoformat(),
             "onboarded": self.onboarded,
             "status": self.status,
+            "daily_questionnaire_time": self.daily_questionnaire_time,
+            "board_status": self.board_status,
             "created_at": self.created_at.isoformat(),
         }
 
@@ -75,6 +87,7 @@ class SymptomRecord(db.Model):
             "completed_at": self.completed_at.isoformat() if self.completed_at else None,
             "current_question_order": self.current_question_order,
             "answers": [a.to_dict() for a in self.answers],
+            "photos": [p.to_dict() for p in self.photos] if self.photos else [],
         }
 
 
@@ -189,6 +202,9 @@ class Alert(db.Model):
     status = db.Column(db.String(20), default="active")
     created_at = db.Column(db.DateTime, default=lambda: datetime.now())
     resolved_at = db.Column(db.DateTime)
+    resolved_by = db.Column(db.String(120))
+    resolution_note = db.Column(db.Text)
+    version = db.Column(db.Integer, nullable=False, default=1)
 
     def to_dict(self):
         return {
@@ -201,4 +217,59 @@ class Alert(db.Model):
             "status": self.status,
             "created_at": self.created_at.isoformat(),
             "resolved_at": self.resolved_at.isoformat() if self.resolved_at else None,
+            "resolved_by": self.resolved_by,
+            "resolution_note": self.resolution_note,
+            "version": self.version,
+        }
+
+
+class WoundPhoto(db.Model):
+    """HU-05: Fotos de herida enviadas por el paciente a través del chatbot."""
+    __tablename__ = "wound_photos"
+
+    id = db.Column(db.Integer, primary_key=True)
+    patient_id = db.Column(db.Integer, db.ForeignKey("patients.id"), nullable=False)
+    record_id = db.Column(db.Integer, db.ForeignKey("symptom_records.id"), nullable=True)
+    filename = db.Column(db.String(255), nullable=False)
+    original_name = db.Column(db.String(255))
+    mime_type = db.Column(db.String(50))
+    uploaded_at = db.Column(db.DateTime, default=lambda: datetime.now())
+
+    patient = db.relationship("Patient", backref=db.backref("wound_photos", lazy=True))
+    record = db.relationship("SymptomRecord", backref=db.backref("photos", lazy=True))
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "patient_id": self.patient_id,
+            "record_id": self.record_id,
+            "url": f"/api/wounds/photo/{self.filename}",
+            "original_name": self.original_name,
+            "uploaded_at": self.uploaded_at.isoformat(),
+        }
+
+
+class Appointment(db.Model):
+    """HU-07: Cita de control postquirúrgico."""
+    __tablename__ = "appointments"
+
+    id = db.Column(db.Integer, primary_key=True)
+    patient_id = db.Column(db.Integer, db.ForeignKey("patients.id"), nullable=False)
+    appointment_at = db.Column(db.DateTime, nullable=False)
+    location = db.Column(db.String(255), nullable=False)
+    confirmed = db.Column(db.Boolean, default=False)
+    reminder_sent = db.Column(db.Boolean, default=False)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now())
+
+    patient = db.relationship("Patient", backref=db.backref("appointments", lazy=True))
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "patient_id": self.patient_id,
+            "appointment_at": self.appointment_at.isoformat(),
+            "location": self.location,
+            "confirmed": self.confirmed,
+            "reminder_sent": self.reminder_sent,
+            "created_at": self.created_at.isoformat(),
         }

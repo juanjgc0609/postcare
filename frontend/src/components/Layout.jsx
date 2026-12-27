@@ -81,6 +81,8 @@ export default function Layout() {
     { to: "/dashboard",         label: "Panel general" },
     { to: "/dashboard/triage",  label: "Triaje" },
     { to: "/admin/patients/new", label: "Nuevo paciente" },
+    { to: "/admin/protocols", label: "Protocolos" },
+    { to: "/dashboard/compliance", label: "Cumplimiento" },
   ];
 
   return (

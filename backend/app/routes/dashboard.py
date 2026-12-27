@@ -168,3 +168,87 @@ def get_stats():
         "completed_records": SymptomRecord.query.filter_by(status="completed").count(),
         "incomplete_records": SymptomRecord.query.filter_by(status="incomplete").count(),
     })
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# GET /api/dashboard/compliance
+# HU-12: Reporte de cumplimiento de encuestas postquirúrgicas.
+#
+# Query params:
+#   start_date  (str, YYYY-MM-DD, obligatorio)
+#   end_date    (str, YYYY-MM-DD, obligatorio)
+#
+# Respuesta:
+#   {
+#     "start_date": "2024-01-01",
+#     "end_date":   "2024-01-31",
+#     "totals": { "completed": N, "incomplete": N, "pending": N, "total": N },
+#     "by_date": [
+#       { "date": "2024-01-01", "completed": N, "incomplete": N, "pending": N }
+#     ]
+#   }
+#
+# Errores:
+#   400 — parámetros faltantes o fecha_inicio > fecha_fin
+#   400 — formato de fecha inválido
+# ─────────────────────────────────────────────────────────────────────────────
+@dashboard_bp.route("/compliance", methods=["GET"])
+def compliance_report():
+    from datetime import date as date_type
+
+    start_str = request.args.get("start_date", "").strip()
+    end_str   = request.args.get("end_date",   "").strip()
+
+    if not start_str or not end_str:
+        return jsonify({"error": "Los parámetros start_date y end_date son obligatorios."}), 400
+
+    try:
+        start_date = datetime.strptime(start_str, "%Y-%m-%d").date()
+        end_date   = datetime.strptime(end_str,   "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"error": "Formato de fecha inválido. Use AAAA-MM-DD."}), 400
+
+    if start_date > end_date:
+        return jsonify({"error": "La fecha de inicio no puede ser posterior a la fecha de fin."}), 400
+
+    # Consultar todos los registros en el rango
+    records = (
+        SymptomRecord.query
+        .filter(SymptomRecord.date >= start_date, SymptomRecord.date <= end_date)
+        .order_by(SymptomRecord.date)
+        .all()
+    )
+
+    # Agrupar por fecha
+    from collections import defaultdict
+    by_date: dict[date_type, dict] = defaultdict(lambda: {"completed": 0, "incomplete": 0, "pending": 0})
+    totals = {"completed": 0, "incomplete": 0, "pending": 0}
+
+    for r in records:
+        status = r.status if r.status in ("completed", "incomplete", "pending") else "pending"
+        by_date[r.date][status] += 1
+        totals[status] += 1
+
+    totals["total"] = sum(totals.values())
+
+    # Construir lista ordenada de todas las fechas del rango (incluye días sin registros)
+    from datetime import timedelta as td
+    date_list = []
+    cur = start_date
+    while cur <= end_date:
+        d = by_date.get(cur, {"completed": 0, "incomplete": 0, "pending": 0})
+        if d["completed"] or d["incomplete"] or d["pending"]:
+            date_list.append({
+                "date":       cur.isoformat(),
+                "completed":  d["completed"],
+                "incomplete": d["incomplete"],
+                "pending":    d["pending"],
+            })
+        cur += td(days=1)
+
+    return jsonify({
+        "start_date": start_str,
+        "end_date":   end_str,
+        "totals":     totals,
+        "by_date":    date_list,
+    })

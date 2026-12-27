@@ -12,7 +12,7 @@ patients_bp = Blueprint("patients_admin", __name__)
 # ---------------------------------------------------------------------------
 # GET /api/patients/protocols
 # Devuelve los tipos de cirugía únicos registrados en ProtocolQuestion.
-# Usado por el formulario de alta para poblar el menú desplegable (HU-13).
+# Usado por el formulario de alta para poblar el menú desplegable (HU-13/14).
 # ---------------------------------------------------------------------------
 @patients_bp.route("/protocols", methods=["GET"])
 def get_protocols():
@@ -23,6 +23,53 @@ def get_protocols():
         .all()
     )
     return jsonify({"protocols": [r.surgery_type for r in rows]})
+
+
+# ---------------------------------------------------------------------------
+# GET /api/patients/protocols/<surgery_type>/questions
+# HU-13: Devuelve las preguntas de un protocolo específico ordenadas.
+# Usado por la vista de gestión de protocolos del administrador clínico.
+# ---------------------------------------------------------------------------
+@patients_bp.route("/protocols/<string:surgery_type>/questions", methods=["GET"])
+def get_protocol_questions(surgery_type):
+    questions = (
+        ProtocolQuestion.query
+        .filter_by(surgery_type=surgery_type)
+        .order_by(ProtocolQuestion.order)
+        .all()
+    )
+    if not questions:
+        return jsonify({"error": f"No se encontraron preguntas para el protocolo '{surgery_type}'."}), 404
+    return jsonify({
+        "surgery_type": surgery_type,
+        "questions": [q.to_dict() for q in questions],
+    })
+
+
+# ---------------------------------------------------------------------------
+# GET /api/patients/protocols/summary
+# HU-13: Resumen de protocolos: nombre, cantidad de preguntas y pacientes asignados.
+# ---------------------------------------------------------------------------
+@patients_bp.route("/protocols/summary", methods=["GET"])
+def get_protocols_summary():
+    rows = (
+        db.session.query(ProtocolQuestion.surgery_type)
+        .distinct()
+        .order_by(ProtocolQuestion.surgery_type)
+        .all()
+    )
+    summary = []
+    for (surgery_type,) in rows:
+        q_count = ProtocolQuestion.query.filter_by(surgery_type=surgery_type).count()
+        p_count = Patient.query.filter_by(surgery_type=surgery_type).filter(
+            Patient.status != "discharged"
+        ).count()
+        summary.append({
+            "surgery_type":   surgery_type,
+            "question_count": q_count,
+            "patient_count":  p_count,
+        })
+    return jsonify({"protocols": summary})
 
 
 # ---------------------------------------------------------------------------

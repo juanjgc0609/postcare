@@ -6,6 +6,7 @@ import Dashboard from "./pages/Dashboard";
 import Login from "./pages/Login";
 import PatientChat from "./pages/PatientChat";
 import PatientDetail from "./pages/PatientDetail";
+import Protocols from "./pages/Protocols";
 import Reports from "./pages/Reports";
 
 const CLINIC_ROLES = new Set(["clinician", "admin", "quality_lead", "admissions"]);
@@ -70,6 +71,7 @@ export default function App() {
         >
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/dashboard/patient/:id" element={<PatientDetail />} />
+          <Route path="/protocols" element={<Protocols />} />
           <Route
             path="/admissions"
             element={

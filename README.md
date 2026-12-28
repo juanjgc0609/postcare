@@ -6,7 +6,7 @@ Post-operative follow-up platform for a surgical clinic. Patients answer a short
 
 - **Patient chat:** identity check by document number, daily questionnaire driven by the protocol of the surgery, wound photo upload (JPG or PNG, up to 10 MB), care tips menu (type "Menú"), medication reminders, appointment confirmation and an assistant answer service backed by a language model.
 - **SOS:** one-tap emergency alert with a false-alarm cancel window.
-- **Clinical dashboard:** triage board with red patients first, alert resolution with notes, patient timeline with filters and cursor pagination, medication and appointment management.
+- **Clinical dashboard:** triage board with red patients first, alert resolution with notes, patient timeline with filters and cursor pagination, medication and appointment management, and a catalogue of follow-up protocols with their questions.
 - **Roles:** clinician, admissions, quality lead and administrator, each limited to its own views and patients.
 - **Security:** password hashing, role checks on every endpoint, and clinical sessions that expire after 30 minutes of inactivity.
 

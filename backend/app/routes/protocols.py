@@ -1,6 +1,8 @@
 """Endpoints de protocolos (HU-13).
 
-- Listar protocolos disponibles (derivados de ProtocolQuestion.surgery_type).
+- Listar protocolos disponibles (derivados de ProtocolQuestion.surgery_type),
+  con el número de preguntas y de pacientes activos visibles para el usuario.
+- Ver las preguntas de un protocolo, en orden.
 - Cambiar el protocolo asignado a un paciente.
 """
 
@@ -12,6 +14,7 @@ from sqlalchemy import func
 from app import db
 from app.auth import can_access_patient, require_role
 from app.models import Patient, ProtocolQuestion, SymptomRecord
+from app.routes.dashboard import _scope_patients
 
 protocols_bp = Blueprint("protocols", __name__)
 
@@ -32,9 +35,34 @@ def list_protocols():
         .order_by(ProtocolQuestion.surgery_type.asc())
         .all()
     )
+    active_by_type = dict(
+        _scope_patients(db.session.query(Patient.surgery_type, func.count(Patient.id)))
+        .filter(Patient.status == "active")
+        .group_by(Patient.surgery_type)
+        .all()
+    )
     return jsonify([
-        {"surgery_type": s, "question_count": int(c)} for s, c in rows
+        {
+            "surgery_type": s,
+            "question_count": int(c),
+            "patient_count": int(active_by_type.get(s, 0)),
+        }
+        for s, c in rows
     ])
+
+
+@protocols_bp.route("/protocols/<path:surgery_type>/questions", methods=["GET"])
+@require_role(*READ_ROLES)
+def protocol_questions(surgery_type):
+    questions = (
+        ProtocolQuestion.query
+        .filter_by(surgery_type=surgery_type)
+        .order_by(ProtocolQuestion.order.asc())
+        .all()
+    )
+    if not questions:
+        return jsonify({"error": f"El protocolo '{surgery_type}' no existe."}), 404
+    return jsonify([q.to_dict() for q in questions])
 
 
 @protocols_bp.route("/patients/<int:patient_id>/protocol", methods=["PUT"])

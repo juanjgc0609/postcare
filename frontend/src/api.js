@@ -142,6 +142,8 @@ export const api = {
     request(`/appointments/${id}/reschedule`, { method: "POST" }),
 
   listProtocols: () => request("/protocols"),
+  getProtocolQuestions: (surgery_type) =>
+    request(`/protocols/${encodeURIComponent(surgery_type)}/questions`),
   changeProtocol: (patient_id, surgery_type) =>
     request(`/patients/${patient_id}/protocol`, {
       method: "PUT",

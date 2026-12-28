@@ -1,4 +1,4 @@
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request, session
 from flask_login import current_user, login_required, login_user, logout_user
 
 from app.models import User
@@ -21,8 +21,9 @@ def login():
     if not user.active:
         return jsonify({"error": "Usuario desactivado"}), 403
 
-    login_user(user, remember=True)
-    return jsonify({"user": user.to_dict()})
+    session.permanent = True
+    login_user(user, remember=False)
+    return jsonify({"user": user.to_dict(), "session_timeout_minutes": _timeout_minutes()})
 
 
 @auth_bp.route("/logout", methods=["POST"])
@@ -36,4 +37,8 @@ def logout():
 def me():
     if not current_user.is_authenticated:
         return jsonify({"user": None}), 200
-    return jsonify({"user": current_user.to_dict()})
+    return jsonify({"user": current_user.to_dict(), "session_timeout_minutes": _timeout_minutes()})
+
+
+def _timeout_minutes():
+    return current_app.config["SESSION_TIMEOUT_MINUTES"]

@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 
 export default function Login() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const sessionExpired = Boolean(location.state?.sessionExpired);
   const { login } = useAuth();
-  const [showClinicForm, setShowClinicForm] = useState(false);
+  const [showClinicForm, setShowClinicForm] = useState(sessionExpired);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -108,6 +110,11 @@ export default function Login() {
                 required
                 className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
               />
+              {sessionExpired && !error && (
+                <p className="text-sm text-gray-600">
+                  Tu sesión se cerró por inactividad. Vuelve a iniciar sesión.
+                </p>
+              )}
               {error && <p className="text-sm text-danger">{error}</p>}
               <div className="flex gap-2">
                 <button

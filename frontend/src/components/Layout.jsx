@@ -1,15 +1,24 @@
+import { useCallback } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
+import useIdleLogout from "../hooks/useIdleLogout";
 
 export default function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, logout, sessionTimeoutMinutes } = useAuth();
 
   async function handleLogout() {
     await logout();
     navigate("/login");
   }
+
+  const expireSession = useCallback(async () => {
+    await logout();
+    navigate("/login", { state: { sessionExpired: true } });
+  }, [logout, navigate]);
+
+  useIdleLogout(sessionTimeoutMinutes, expireSession, Boolean(user));
 
   return (
     <div className="min-h-screen bg-gray-50">

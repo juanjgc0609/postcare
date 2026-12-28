@@ -40,3 +40,5 @@ Thumbs.db
 *.swp
 
 .claude
+backend/uploads/
+backend/.pytest_cache/

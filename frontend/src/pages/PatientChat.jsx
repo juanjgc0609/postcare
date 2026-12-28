@@ -15,6 +15,29 @@ const PHASES = {
   ERROR: "error",
 };
 
+const CARE_TIPS = {
+  "🥗 Alimentación":
+    "Consume alimentos nutritivos, ricos en proteínas y vitaminas, para favorecer la cicatrización. Mantente bien hidratado/a y evita el alcohol y el tabaco durante la recuperación.",
+  "🚶 Actividad física":
+    "Evita esfuerzos físicos importantes durante las primeras semanas. Camina suavemente solo cuando tu médico lo apruebe y no levantes objetos pesados hasta que te lo indiquen.",
+  "🩹 Cuidado de la herida":
+    "Mantén la herida limpia y seca. Cambia el apósito según las indicaciones de tu médico, no la rasques ni la toques innecesariamente y evita mojarla directamente hasta que cicatrice.",
+  "💊 Medicamentos":
+    "Toma los medicamentos exactamente como se te indicaron y en los horarios programados. No suspendas ningún tratamiento sin consultarlo con tu médico; si tienes dudas, llama a la clínica.",
+  "🚨 Señales de alarma":
+    "Consulta de inmediato si tienes fiebre mayor de 38 °C, enrojecimiento o pus en la herida, dolor intenso o en aumento, sangrado abundante o dificultad para respirar. En una emergencia usa el botón S.O.S.",
+};
+
+const TIP_PREFIX = "__tip__";
+const TIPS_MENU_BUTTONS = [
+  ...Object.keys(CARE_TIPS).map((category) => ({ label: category, value: `${TIP_PREFIX}${category}` })),
+  { label: "Cerrar menú", value: "__tips_close__" },
+];
+
+function isMenuRequest(text) {
+  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase() === "menu";
+}
+
 const ALLOWED_IMAGE_MIMES = ["image/jpeg", "image/png"];
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
@@ -272,6 +295,13 @@ export default function PatientChat() {
       return;
     }
 
+    if (patient && (phase === PHASES.ONBOARDED || phase === PHASES.COMPLETED) && isMenuRequest(userInput)) {
+      addMessage("user", userInput);
+      addMessage("bot", "Estas son las categorías de consejos de cuidado. ¿Sobre cuál quieres leer?");
+      setButtons(TIPS_MENU_BUTTONS);
+      return;
+    }
+
     if (patient && (phase === PHASES.ONBOARDED || phase === PHASES.COMPLETED)) {
       addMessage("user", userInput);
       setLoading(true);
@@ -303,6 +333,31 @@ export default function PatientChat() {
     if (option.value === "__cancel_sos__") {
       addMessage("user", option.label);
       handleCancelFalseAlarm();
+      return;
+    }
+
+    if (option.value?.startsWith(TIP_PREFIX)) {
+      const category = option.value.slice(TIP_PREFIX.length);
+      addMessage("user", option.label);
+      addMessage("bot", CARE_TIPS[category]);
+      setButtons([
+        { label: "↩ Ver otras categorías", value: "__tips_menu__" },
+        { label: "Cerrar menú", value: "__tips_close__" },
+      ]);
+      return;
+    }
+
+    if (option.value === "__tips_menu__") {
+      addMessage("user", option.label);
+      addMessage("bot", "¿Sobre qué más quieres leer?");
+      setButtons(TIPS_MENU_BUTTONS);
+      return;
+    }
+
+    if (option.value === "__tips_close__") {
+      addMessage("user", option.label);
+      addMessage("bot", "Listo. Escribe \"Menú\" cuando quieras volver a ver los consejos de cuidado.");
+      setButtons(phase === PHASES.ONBOARDED ? [{ label: "Iniciar cuestionario diario", value: "start" }] : null);
       return;
     }
 
@@ -588,6 +643,8 @@ export default function PatientChat() {
               placeholder={
                 phase === PHASES.DOCUMENT_INPUT
                   ? "Ingresa tu número de documento..."
+                  : phase === PHASES.ONBOARDED || phase === PHASES.COMPLETED
+                  ? "Escribe un mensaje o \"Menú\" para ver consejos de cuidado..."
                   : "Escribe un mensaje..."
               }
               className="flex-1 rounded-full border border-gray-300 px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
